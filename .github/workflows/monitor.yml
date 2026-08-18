@@ -28,6 +28,9 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write        # alert.py opens/closes the incident issue
     steps:
       - uses: actions/checkout@v5
 
@@ -51,10 +54,15 @@ jobs:
             [ "${{ inputs.mode }}" = "quick" ] && echo "flag=--quick" >> "$GITHUB_OUTPUT" || echo "flag=" >> "$GITHUB_OUTPUT"
           fi
 
-      # tee the output so the alert email can quote the actual findings.
-      # PIPESTATUS preserves the monitor's exit code through the pipe - without
-      # it this step would always look successful and nothing would ever alert.
+      # Runs with continue-on-error so the alert step below always gets to run.
+      # The real pass/fail is recorded in the step outcome and re-applied at the
+      # end, so the run still shows red in the Actions tab when checks fail.
+      # tee captures the output for the alert email; PIPESTATUS preserves the
+      # monitor's exit code through the pipe, without it the step would always
+      # look successful and nothing would ever alert.
       - name: Run monitor
+        id: run
+        continue-on-error: true
         run: |
           set -o pipefail
           node monitor.mjs ${{ steps.mode.outputs.flag }} \
@@ -72,24 +80,25 @@ jobs:
             monitor-output.txt
           retention-days: 14
 
-      # Email the alert explicitly rather than depending on GitHub's own
-      # workflow notifications, which follow whichever account authored the
-      # workflow rather than the inbox that should receive them. Recipient is
-      # configured by repository secret, see alert.py.
-      - name: Email alert on failure
-        if: failure()
-        continue-on-error: true   # a broken alert channel must never mask the real failure
+      # One place owns incident state, so the issue and the email can never
+      # disagree. Emails once when something breaks and once when it recovers,
+      # rather than every 15 minutes for as long as an outage lasts.
+      - name: Alert
+        if: always()
+        continue-on-error: true   # a broken alert channel must never mask the real result
         env:
+          STATUS: ${{ steps.run.outcome == 'success' && 'ok' || 'failed' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           ALERT_API_KEY: ${{ secrets.ALERT_API_KEY }}
           ALERT_TO: ${{ secrets.ALERT_TO }}
           ALERT_FROM: ${{ secrets.ALERT_FROM }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 alert.py
 
       # Optional extra channel: set MONITOR_WEBHOOK to a Slack/Discord/Teams
       # incoming webhook. Skipped silently when the secret is absent.
-      - name: Notify webhook on failure
-        if: failure() && env.WEBHOOK != ''
+      - name: Notify webhook
+        if: steps.run.outcome != 'success' && env.WEBHOOK != ''
         continue-on-error: true
         env:
           WEBHOOK: ${{ secrets.MONITOR_WEBHOOK }}
@@ -99,36 +108,9 @@ jobs:
             -d "{\"text\":\"Site monitor FAILED. See $RUN\"}" \
             "$WEBHOOK" || true
 
-  # Email is easy to miss, so a failing scheduled run also opens an issue.
-  # It comments on the existing open one rather than filing a new issue every
-  # 15 minutes for as long as a site stays down.
-  open-issue:
-    needs: check
-    if: failure() && github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    permissions:
-      issues: write
-    steps:
-      - uses: actions/github-script@v8
-        with:
-          script: |
-            const title = "Site monitor: checks are failing";
-            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const body = `The scheduled site monitor failed.\n\nRun: ${run}\n\n` +
-                         `Download the \`monitor-report\` artifact on that run for the full detail.`;
-            const open = await github.rest.issues.listForRepo({
-              owner: context.repo.owner, repo: context.repo.repo,
-              state: "open", labels: "site-monitor",
-            });
-            if (open.data.length) {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner, repo: context.repo.repo,
-                issue_number: open.data[0].number,
-                body: `Still failing as of ${new Date().toISOString()}. ${run}`,
-              });
-            } else {
-              await github.rest.issues.create({
-                owner: context.repo.owner, repo: context.repo.repo,
-                title, body, labels: ["site-monitor"],
-              });
-            }
+      # Re-apply the real result so the run shows red when checks failed.
+      - name: Reflect check result
+        if: steps.run.outcome != 'success'
+        run: |
+          echo "One or more checks failed, see the summary above."
+          exit 1
