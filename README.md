@@ -58,18 +58,22 @@ codes.
 
 ## Running it on a schedule (GitHub Actions)
 
-`.github/workflows/monitor.yml` runs two cadences, because uptime and link rot
-are different problems:
+`.github/workflows/monitor.yml` runs a full crawl of every link and asset
+once a day, at 06:23 UTC. You can also run it on demand from the Actions tab,
+in either `full` or `quick` mode.
 
-- **every 15 minutes** — quick uptime + key-page check
-- **daily at 06:17 UTC** — full crawl of every link and asset
-
-You can also trigger either manually from the Actions tab.
+A daily check means an outage can go unnoticed for up to 24 hours. Increasing
+the frequency is a one-line cron change and does **not** increase email volume,
+because alerting is per incident rather than per run (see below), so the choice
+is purely about how quickly you want to find out.
 
 ### How you get told
 
-1. **Email** — GitHub emails you when a scheduled workflow fails. On by
-   default, nothing to configure.
+1. **Email** — sent directly via SMTP2GO to the address in the `ALERT_TO`
+   secret. Alerting is **per incident, not per run**: one email when something
+   breaks, one when it recovers, silence in between. State is tracked using the
+   `site-monitor` issue, so a long outage cannot flood the inbox or burn
+   through the SMTP2GO sending quota.
 2. **A GitHub issue** — a failing scheduled run opens an issue labelled
    `site-monitor`, and *comments on the existing one* rather than opening a
    new issue every 15 minutes while a site is down.

@@ -1,14 +1,16 @@
 name: Site monitor
 
-# Two cadences, because uptime and link-rot are different problems:
-#   - a fast uptime + key-page check every 15 minutes
-#   - a full crawl once a day, which is slower and only needs to catch link rot
-# Either can also be run on demand from the Actions tab.
+# Runs once a day: a full crawl of every link and asset on all four sites.
+# Can also be run on demand from the Actions tab at any time.
+#
+# Trade-off worth knowing: a daily check means an outage can go unnoticed for
+# up to 24 hours. Raising the frequency is a one-line change (for example
+# "0 */6 * * *" for every six hours) and does NOT increase email volume,
+# because alerting is per incident rather than per run, see alert.py.
 on:
   schedule:
-    - cron: "*/15 * * * *"   # uptime check, every 15 min
-    - cron: "23 6 * * *"     # full crawl, 06:23 UTC daily (deliberately off the
-                             # hour: GitHub's scheduler is busiest on the hour)
+    - cron: "23 6 * * *"     # 06:23 UTC daily (deliberately off the hour:
+                             # GitHub's scheduler is busiest on the hour)
   workflow_dispatch:
     inputs:
       mode:
@@ -40,16 +42,13 @@ jobs:
       # no npm install: the monitor deliberately has zero dependencies, so this
       # job cannot break because of a lockfile or supply-chain problem
 
+      # Scheduled runs always do the full crawl. Manual runs honour the mode
+      # input, so a quick uptime check is still available on demand.
       - name: Decide mode
         id: mode
         run: |
           if [ "${{ github.event_name }}" = "schedule" ]; then
-            # the 15-minute cron does the quick check, the daily one crawls
-            if [ "${{ github.event.schedule }}" = "*/15 * * * *" ]; then
-              echo "flag=--quick" >> "$GITHUB_OUTPUT"
-            else
-              echo "flag=" >> "$GITHUB_OUTPUT"
-            fi
+            echo "flag=" >> "$GITHUB_OUTPUT"
           else
             [ "${{ inputs.mode }}" = "quick" ] && echo "flag=--quick" >> "$GITHUB_OUTPUT" || echo "flag=" >> "$GITHUB_OUTPUT"
           fi
