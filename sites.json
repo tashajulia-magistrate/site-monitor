@@ -1,0 +1,79 @@
+{
+  "//": "One entry per site. criticalPaths are pages that must always be reachable - if a nav link is deleted or a page is renamed, the crawl alone might not notice, but these will.",
+
+  "defaults": {
+    "maxPages": 60,
+    "timeoutMs": 20000,
+    "concurrency": 6,
+    "retries": 2,
+    "slowMs": 4000,
+    "checkExternal": true,
+    "ignore": [
+      "^mailto:",
+      "^tel:",
+      "^javascript:",
+      "^#",
+      "linkedin\\.com",
+      "facebook\\.com",
+      "instagram\\.com",
+      "twitter\\.com",
+      "x\\.com",
+      "tiktok\\.com"
+    ]
+  },
+
+  "sites": [
+    {
+      "name": "Awad Academy",
+      "url": "https://www.awadacademy.com/",
+      "criticalPaths": [
+        "/",
+        "/aboutus",
+        "/program",
+        "/instructor",
+        "/learning-center",
+        "/events",
+        "/contact",
+        "/signup"
+      ]
+    },
+    {
+      "name": "Magistrate Court Mastermind",
+      "url": "https://www.magistratecourtmastermind.com/",
+      "criticalPaths": [
+        "/",
+        "/about",
+        "/course",
+        "/contact",
+        "/checkout",
+        "/masterclass-preview"
+      ]
+    },
+    {
+      "name": "Palistory",
+      "url": "https://palistory.com/",
+      "maxPages": 80,
+      "criticalPaths": [
+        "/",
+        "/about-palistory",
+        "/stories",
+        "/story-tellers",
+        "/upcoming-events",
+        "/photo-gallery",
+        "/video-gallery",
+        "/contact",
+        "/what-is-sumud"
+      ]
+    },
+    {
+      "name": "Karate Attorney",
+      "url": "https://www.karateattorney.com/",
+      "criticalPaths": [
+        "/",
+        "/about",
+        "/attorney",
+        "/contact"
+      ]
+    }
+  ]
+}

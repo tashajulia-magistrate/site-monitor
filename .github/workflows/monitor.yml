@@ -1,0 +1,134 @@
+name: Site monitor
+
+# Two cadences, because uptime and link-rot are different problems:
+#   - a fast uptime + key-page check every 15 minutes
+#   - a full crawl once a day, which is slower and only needs to catch link rot
+# Either can also be run on demand from the Actions tab.
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # uptime check, every 15 min
+    - cron: "23 6 * * *"     # full crawl, 06:23 UTC daily (deliberately off the
+                             # hour: GitHub's scheduler is busiest on the hour)
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "quick (uptime only) or full (crawl every link)"
+        type: choice
+        options: [quick, full]
+        default: full
+      site:
+        description: "optional: only check sites matching this name"
+        type: string
+
+concurrency:
+  group: site-monitor
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      # no npm install: the monitor deliberately has zero dependencies, so this
+      # job cannot break because of a lockfile or supply-chain problem
+
+      - name: Decide mode
+        id: mode
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            # the 15-minute cron does the quick check, the daily one crawls
+            if [ "${{ github.event.schedule }}" = "*/15 * * * *" ]; then
+              echo "flag=--quick" >> "$GITHUB_OUTPUT"
+            else
+              echo "flag=" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            [ "${{ inputs.mode }}" = "quick" ] && echo "flag=--quick" >> "$GITHUB_OUTPUT" || echo "flag=" >> "$GITHUB_OUTPUT"
+          fi
+
+      # tee the output so the alert email can quote the actual findings.
+      # PIPESTATUS preserves the monitor's exit code through the pipe - without
+      # it this step would always look successful and nothing would ever alert.
+      - name: Run monitor
+        run: |
+          set -o pipefail
+          node monitor.mjs ${{ steps.mode.outputs.flag }} \
+            ${{ inputs.site && format('--site={0}', inputs.site) || '' }} \
+            --json=report.json 2>&1 | tee monitor-output.txt
+          exit "${PIPESTATUS[0]}"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: monitor-report-${{ github.run_id }}
+          path: |
+            report.json
+            monitor-output.txt
+          retention-days: 14
+
+      # Email the alert explicitly rather than depending on GitHub's own
+      # workflow notifications, which follow whichever account authored the
+      # workflow rather than the inbox that should receive them. Recipient is
+      # configured by repository secret, see alert.py.
+      - name: Email alert on failure
+        if: failure()
+        continue-on-error: true   # a broken alert channel must never mask the real failure
+        env:
+          ALERT_API_KEY: ${{ secrets.ALERT_API_KEY }}
+          ALERT_TO: ${{ secrets.ALERT_TO }}
+          ALERT_FROM: ${{ secrets.ALERT_FROM }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 alert.py
+
+      # Optional extra channel: set MONITOR_WEBHOOK to a Slack/Discord/Teams
+      # incoming webhook. Skipped silently when the secret is absent.
+      - name: Notify webhook on failure
+        if: failure() && env.WEBHOOK != ''
+        continue-on-error: true
+        env:
+          WEBHOOK: ${{ secrets.MONITOR_WEBHOOK }}
+        run: |
+          RUN="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          curl -sS -X POST -H 'Content-Type: application/json' \
+            -d "{\"text\":\"Site monitor FAILED. See $RUN\"}" \
+            "$WEBHOOK" || true
+
+  # Email is easy to miss, so a failing scheduled run also opens an issue.
+  # It comments on the existing open one rather than filing a new issue every
+  # 15 minutes for as long as a site stays down.
+  open-issue:
+    needs: check
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const title = "Site monitor: checks are failing";
+            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = `The scheduled site monitor failed.\n\nRun: ${run}\n\n` +
+                         `Download the \`monitor-report\` artifact on that run for the full detail.`;
+            const open = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo,
+              state: "open", labels: "site-monitor",
+            });
+            if (open.data.length) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: open.data[0].number,
+                body: `Still failing as of ${new Date().toISOString()}. ${run}`,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo,
+                title, body, labels: ["site-monitor"],
+              });
+            }
