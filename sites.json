@@ -1,6 +1,5 @@
 {
   "//": "One entry per site. criticalPaths are pages that must always be reachable - if a nav link is deleted or a page is renamed, the crawl alone might not notice, but these will.",
-
   "defaults": {
     "maxPages": 60,
     "timeoutMs": 20000,
@@ -21,8 +20,22 @@
       "tiktok\\.com"
     ]
   },
-
   "sites": [
+    {
+      "name": "DEMO unreachable site",
+      "url": "https://this-domain-does-not-exist-9k2x4.com/",
+      "criticalPaths": [
+        "/"
+      ]
+    },
+    {
+      "name": "DEMO deleted page (real site, fake path)",
+      "url": "https://www.awadacademy.com/",
+      "criticalPaths": [
+        "/",
+        "/this-page-was-deleted-demo"
+      ]
+    },
     {
       "name": "Awad Academy",
       "url": "https://www.awadacademy.com/",
